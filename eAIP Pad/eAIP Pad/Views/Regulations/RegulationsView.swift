@@ -119,7 +119,7 @@ struct RegulationsView: View {
                 AirportRegulationsView(airport: airport)
             }
         }
-        .airacPageTask(key: "\(airacService.dataRevision)") {
+        .airacPageTask(key: "\(airacService.listRevision)") {
             await loadAirports(force: false)
         }
     }
@@ -127,7 +127,10 @@ struct RegulationsView: View {
     // MARK: - 加载机场数据
     private func loadAirports(force: Bool = true) async {
         selectionError = nil
-        await page.load(key: "\(airacService.dataRevision)", force: force, errorPrefix: "加载机场数据失败：") { [modelContext] in
+        if force {
+            await airacService.checkForOnlineCatalogUpdate(modelContext: modelContext, onlyIfCached: true)
+        }
+        await page.load(key: "\(airacService.listRevision)", force: force, errorPrefix: "加载机场数据失败：") { [modelContext] in
             let loaded = try await AIRACPackageStore.loadAirports(modelContext: modelContext)
             return loaded.map { $0.toResponse() }
         }
@@ -325,13 +328,16 @@ struct AirportRegulationsView: View {
             }
         }
         .airacNavigationTitle("\(airport.icao) AD细则")
-        .airacPageTask(key: "\(airport.icao)|\(airacService.dataRevision)") {
+        .airacPageTask(key: "\(airport.icao)|\(airacService.listRevision)") {
             await loadRegulations(force: false)
         }
     }
 
     private func loadRegulations(force: Bool = true) async {
-        await page.load(key: "\(airport.icao)|\(airacService.dataRevision)", force: force, errorPrefix: "加载AD细则失败：") { [modelContext, icao = airport.icao] in
+        if force {
+            await airacService.checkForOnlineCatalogUpdate(modelContext: modelContext, onlyIfCached: true)
+        }
+        await page.load(key: "\(airport.icao)|\(airacService.listRevision)", force: force, errorPrefix: "加载AD细则失败：") { [modelContext, icao = airport.icao] in
             let loaded = try await AIRACPackageStore.loadCharts(modelContext: modelContext, documentType: "ad", icao: icao)
             return loaded.map { $0.toAIPDocumentResponse() }
         }

@@ -129,13 +129,16 @@ struct AirportDetailView: View {
                 }
             }
         }
-        .airacPageTask(key: "\(airport.icao)|\(airacService.dataRevision)") {
+        .airacPageTask(key: "\(airport.icao)|\(airacService.listRevision)") {
             await loadCharts(force: false)
         }
     }
 
     private func loadCharts(force: Bool = true) async {
-        await page.load(key: "\(airport.icao)|\(airacService.dataRevision)", force: force, errorPrefix: "加载航图数据失败：") { [modelContext, icao = airport.icao] in
+        if force {
+            await airacService.checkForOnlineCatalogUpdate(modelContext: modelContext, onlyIfCached: true)
+        }
+        await page.load(key: "\(airport.icao)|\(airacService.listRevision)", force: force, errorPrefix: "加载航图数据失败：") { [modelContext, icao = airport.icao] in
             let loaded = try await AIRACPackageStore.loadCharts(modelContext: modelContext, documentType: "chart", icao: icao)
             return loaded.map { $0.toChartResponse() }
         }

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import OSLog
 import SwiftData
@@ -5,6 +6,12 @@ import SwiftData
 /// PDF 准备完成后才修改 SwiftData；一次 save 同时提交目录、计数和当前周期。
 @MainActor
 final class AIRACPackageStore {
+    static let shared = AIRACPackageStore()
+
+    private let onlineCatalogChanges = PassthroughSubject<Void, Never>()
+    var onlineCatalogChanged: AnyPublisher<Void, Never> { onlineCatalogChanges.eraseToAnyPublisher() }
+    var onlineCatalogRefreshes: [ObjectIdentifier: Task<Void, Error>] = [:]
+
     private let files: AIRACFileStore
     private let saveChanges: (ModelContext) throws -> Void
     private let archiveExtractor: AIRACArchiveExtractor
@@ -132,6 +139,15 @@ final class AIRACPackageStore {
         await progress?(1, "配置完成")
     }
 
+    func activateRemoteCycle(
+        _ parsed: ParsedAIRACPackage, configuration: AIRACServerConfiguration, modelContext: ModelContext
+    ) throws {
+        guard !isImporting else { throw AIRACPackageError.invalidPackage("已有 AIRAC 操作正在进行") }
+        let prepared = PreparedAIRACCache(version: parsed.version, revision: UUID().uuidString, documentCount: 0)
+        try commit(parsed, prepared: prepared, modelContext: modelContext, configuration: configuration)
+        onlineCatalogChanges.send()
+    }
+
     private func commit(
         _ parsed: ParsedAIRACPackage, prepared: PreparedAIRACCache, modelContext: ModelContext,
         configuration: AIRACServerConfiguration? = nil
@@ -143,10 +159,6 @@ final class AIRACPackageStore {
         defer { modelContext.autosaveEnabled = autosave }
 
         let version = parsed.version
-        let isRequest = configuration?.mode == .request
-        // 请求模式只保存连接配置，目录和 PDF 在使用时获取。
-        let storedAirports = isRequest ? [] : parsed.airports
-        let storedCharts = isRequest ? [] : parsed.charts
         var evictedVersions: [String] = []
         var previousRevision: String?
         do {
@@ -168,7 +180,7 @@ final class AIRACPackageStore {
             let airports = try modelContext.fetch(FetchDescriptor<Airport>())
             var airportsByICAO = Dictionary(uniqueKeysWithValues: airports.map { ($0.icao, $0) })
             let terminalICAOs = Set(parsed.charts.filter { $0.documentType == "chart" }.compactMap(\.icao))
-            for pending in storedAirports {
+            for pending in parsed.airports {
                 let airport = airportsByICAO[pending.icao]
                     ?? Airport(icao: pending.icao, nameEn: pending.nameEn, nameCn: pending.nameCn)
                 if airportsByICAO[pending.icao] == nil {
@@ -182,7 +194,7 @@ final class AIRACPackageStore {
             }
 
             var incomingKeys = Set<String>()
-            for pending in storedCharts {
+            for pending in parsed.charts {
                 let key = AIRACDocumentIdentity.storageID(version: version, readerID: pending.readerID)
                 incomingKeys.insert(key)
                 let chart = byReaderID[pending.readerID] ?? LocalChart(
@@ -200,8 +212,8 @@ final class AIRACPackageStore {
             target.effectiveDate = parsed.effectiveDate
             target.source = configuration?.mode.source ?? "local"
             target.serverURL = configuration?.rootURL.absoluteString
-            target.cacheRevision = isRequest ? nil : prepared.revision
-            target.airportICAOs = isRequest ? nil : parsed.airports.map(\.icao)
+            target.cacheRevision = prepared.revision
+            target.airportICAOs = parsed.airports.map(\.icao)
             target.totalCharts = parsed.charts.count
             target.downloadedCharts = prepared.documentCount
             for item in versions { item.isCurrent = item.version == version }
@@ -320,9 +332,14 @@ final class AIRACPackageStore {
             throw AIRACPackageError.missingLocalData
         }
         let version = current.version
-        let charts = try modelContext.fetch(FetchDescriptor<LocalChart>(
+        if icao != nil {
+            return try modelContext.fetch(FetchDescriptor<LocalChart>(
+                predicate: #Predicate {
+                    $0.airacVersion == version && $0.documentType == documentType && $0.icao == icao
+                }))
+        }
+        return try modelContext.fetch(FetchDescriptor<LocalChart>(
             predicate: #Predicate { $0.airacVersion == version && $0.documentType == documentType }))
-        return icao.map { code in charts.filter { $0.icao == code } } ?? charts
     }
 
     static func currentAirports(modelContext: ModelContext) throws -> [Airport] {

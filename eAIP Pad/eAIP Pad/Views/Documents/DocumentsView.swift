@@ -188,13 +188,16 @@ struct AIPDocumentsView: View {
                 .refreshable { await loadAIPDocuments() }
             }
         }
-        .airacPageTask(key: "\(airacService.dataRevision)") {
+        .airacPageTask(key: "\(airacService.listRevision)") {
             await loadAIPDocuments(force: false)
         }
     }
 
     private func loadAIPDocuments(force: Bool = true) async {
-        await page.load(key: "\(airacService.dataRevision)", force: force, errorPrefix: "加载AIP文档失败：") { [modelContext] in
+        if force {
+            await airacService.checkForOnlineCatalogUpdate(modelContext: modelContext, onlyIfCached: true)
+        }
+        await page.load(key: "\(airacService.listRevision)", force: force, errorPrefix: "加载AIP文档失败：") { [modelContext] in
             let loaded = try await AIRACPackageStore.loadCharts(modelContext: modelContext, documentType: "aip")
             return loaded.map { $0.toAIPDocumentResponse() }
         }
@@ -304,13 +307,16 @@ struct FlatDocumentsView: View {
                 }
             }
         }
-        .airacPageTask(key: "\(documentType.rawValue)|\(airacService.dataRevision)") {
+        .airacPageTask(key: "\(documentType.rawValue)|\(airacService.listRevision)") {
             await loadDocuments(force: false)
         }
     }
 
     private func loadDocuments(force: Bool = true) async {
-        await page.load(key: "\(documentType.rawValue)|\(airacService.dataRevision)", force: force, errorPrefix: "加载\(title)文档失败：") { [modelContext, documentType] in
+        if force {
+            await airacService.checkForOnlineCatalogUpdate(modelContext: modelContext, onlyIfCached: true)
+        }
+        await page.load(key: "\(documentType.rawValue)|\(airacService.listRevision)", force: force, errorPrefix: "加载\(title)文档失败：") { [modelContext, documentType] in
             let loaded = try await AIRACPackageStore.loadCharts(modelContext: modelContext, documentType: documentType.rawValue)
             return loaded.map { $0.toSUPDocumentResponse() }
         }
@@ -416,13 +422,16 @@ struct NOTAMDocumentsView: View {
                 }
             }
         }
-        .airacPageTask(key: "\(airacService.dataRevision)") {
+        .airacPageTask(key: "\(airacService.listRevision)") {
             await loadNOTAMDocuments(force: false)
         }
     }
 
     private func loadNOTAMDocuments(force: Bool = true) async {
-        await page.load(key: "\(airacService.dataRevision)", force: force, errorPrefix: "加载NOTAM文档失败：") { [modelContext] in
+        if force {
+            await airacService.checkForOnlineCatalogUpdate(modelContext: modelContext, onlyIfCached: true)
+        }
+        await page.load(key: "\(airacService.listRevision)", force: force, errorPrefix: "加载NOTAM文档失败：") { [modelContext] in
             let loaded = try await AIRACPackageStore.loadCharts(modelContext: modelContext, documentType: "notam")
             return loaded.map { $0.toNOTAMDocumentResponse() }
         }

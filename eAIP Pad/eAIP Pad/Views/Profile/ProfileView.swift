@@ -276,7 +276,9 @@ struct ProfileView: View {
                 try await scan.value
             } onCancel: { scan.cancel() }
             guard !Task.isCancelled else { return }
-            cacheSizeText = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+            cacheSizeText = size > 0
+                ? ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+                : "暂无缓存"
         } catch {
             if !Task.isCancelled { cacheSizeText = "暂不可用" }
         }

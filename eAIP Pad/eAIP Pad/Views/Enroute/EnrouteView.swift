@@ -87,13 +87,16 @@ struct EnrouteView: View {
                 }
             }
         }
-        .airacPageTask(key: "\(airacService.dataRevision)") {
+        .airacPageTask(key: "\(airacService.listRevision)") {
             await loadEnrouteCharts(force: false)
         }
     }
     
     private func loadEnrouteCharts(force: Bool = true) async {
-        await page.load(key: "\(airacService.dataRevision)", force: force, errorPrefix: "加载航路图数据失败：") { [modelContext] in
+        if force {
+            await airacService.checkForOnlineCatalogUpdate(modelContext: modelContext, onlyIfCached: true)
+        }
+        await page.load(key: "\(airacService.listRevision)", force: force, errorPrefix: "加载航路图数据失败：") { [modelContext] in
             let loaded = try await AIRACPackageStore.loadCharts(modelContext: modelContext, documentType: "enroute")
             return loaded.map { $0.toChartResponse() }
         }

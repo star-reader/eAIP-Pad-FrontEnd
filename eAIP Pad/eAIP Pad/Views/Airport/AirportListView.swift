@@ -97,13 +97,16 @@ struct AirportListView: View {
                 }
             }
         }
-        .airacPageTask(key: "\(airacService.dataRevision)") {
+        .airacPageTask(key: "\(airacService.listRevision)") {
             await loadAirports(force: false)
         }
     }
 
     private func loadAirports(force: Bool = true) async {
-        await page.load(key: "\(airacService.dataRevision)", force: force, errorPrefix: "加载机场数据失败：") { [modelContext] in
+        if force {
+            await airacService.checkForOnlineCatalogUpdate(modelContext: modelContext, onlyIfCached: true)
+        }
+        await page.load(key: "\(airacService.listRevision)", force: force, errorPrefix: "加载机场数据失败：") { [modelContext] in
             let loaded = try await AIRACPackageStore.loadAirports(modelContext: modelContext)
             return loaded.map { $0.toResponse() }
         }

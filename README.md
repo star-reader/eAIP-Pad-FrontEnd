@@ -115,11 +115,11 @@ The app reads files such as `Data/Customers.js` and `Data/JsonPath/AD.JSON` dire
 | Mode | Stored on the device | Offline browsing |
 | --- | --- | --- |
 | **Copy** | Server configuration, cycle metadata, catalog, and validated PDFs | Available after initialization completes |
-| **Request** | Server and cycle configuration; lists and PDFs are fetched when opened | Requires a connection to load content |
+| **Request** | Server configuration, cycle metadata, and catalog | Lists are available offline. Opening a PDF requires a connection. |
 
-Copy mode downloads up to four PDFs concurrently. Transient network failures and selected HTTP errors retry up to two times with backoff. Request mode retains visited content in memory during navigation but does not persist that content to disk.
+Copy mode downloads up to four PDFs concurrently. Transient network failures and selected HTTP errors retry up to two times with backoff. Request mode saves the parsed catalog when the source is configured and fetches PDFs on demand. Existing Request sources download the catalog on their first online check.
 
-A missing optional index may return HTTP 404. Other unsuccessful responses or malformed indexes fail validation. If the server changes its cycle, configure the source again; the app rejects detected cycle changes instead of mixing catalogs and PDFs from different cycles. Pull to refresh supported lists to request fresh results.
+A missing optional index may return HTTP 404. Other unsuccessful responses or malformed indexes fail validation. In Request mode, the app checks `Customers.js` when it becomes active, when you pull to refresh a list, or when you open a PDF. If the cycle or effective date changes, the app downloads and validates the complete catalog before replacing the active one. A failed check leaves the saved lists available.
 
 ### Data management
 
@@ -208,7 +208,7 @@ For bug reports, include the app version/build, device and OS version, AIRAC cyc
 - Check that `Data/Customers.js`, the required indexes, and referenced PDFs are directly accessible. Sign-in pages and HTML error responses are not package files.
 - Check filename casing on the server, especially `Data/JsonPath/*.JSON`.
 - Reconfigure the source if its cycle or effective date changes.
-- If offline, use a locally imported package or a completed **Copy** source. **Request** mode needs a connection to fetch content.
+- If offline, **Request** mode can show its saved lists. Use a locally imported package or a completed **Copy** source to open PDFs offline.
 
 ### A chart or document is missing
 
