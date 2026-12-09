@@ -14,9 +14,29 @@ final class AIRACService: ObservableObject {
     @Published var updateMessage = ""
     @Published var errorMessage: String?
     @Published private(set) var dataRevision: UInt = 0
+    @Published private var onlineCatalogRevision: UInt = 0
 
-    private let packageStore = AIRACPackageStore()
-    private init() {}
+    var listRevision: String { "\(dataRevision)|\(onlineCatalogRevision)" }
+
+    private let packageStore = AIRACPackageStore.shared
+    private var onlineCatalogObservation: AnyCancellable?
+
+    private init() {
+        onlineCatalogObservation = packageStore.onlineCatalogChanged.sink { [weak self] in
+            self?.onlineCatalogRevision &+= 1
+        }
+    }
+
+    func checkForOnlineCatalogUpdate(modelContext: ModelContext, onlyIfCached: Bool = false) async {
+        do {
+            if onlyIfCached, try AIRACPackageStore.currentVersion(modelContext: modelContext)?.airportICAOs == nil {
+                return
+            }
+            try await packageStore.refreshOnlineCatalog(modelContext: modelContext)
+        } catch {
+            LoggerService.shared.warning(module: "AIRACService", message: "检查在线 AIRAC 目录失败：\(error.localizedDescription)")
+        }
+    }
 
     /// 文件校验和写入全部成功后，才提交当前周期和元数据。
     func importLocalPackage(

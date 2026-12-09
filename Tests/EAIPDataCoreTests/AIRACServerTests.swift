@@ -12,7 +12,7 @@ struct AIRACServerTests {
         var resources: [String: AIRACServerResponse]
         var requests: [String] = []
         var metadataReads = 0
-        var metadataChange: (after: Int, data: Data)?
+        var packageChange: (after: Int, resources: [String: AIRACServerResponse])?
         var blockedPath: String?
         var pendingResponse: CheckedContinuation<Void, Never>?
         var blockObserver: CheckedContinuation<Void, Never>?
@@ -28,8 +28,8 @@ struct AIRACServerTests {
             requests.append(url.path)
             if url.path.hasSuffix("/Data/Customers.js") {
                 metadataReads += 1
-                if let change = metadataChange, metadataReads >= change.after {
-                    resources[url.path] = AIRACServerResponse(data: change.data, statusCode: 200)
+                if let change = packageChange, metadataReads == change.after {
+                    resources = change.resources
                 }
             }
             return resources[url.path] ?? AIRACServerResponse(data: Data(), statusCode: 404)
@@ -48,9 +48,14 @@ struct AIRACServerTests {
             pendingResponse?.resume()
             pendingResponse = nil
         }
-        func changeCycle(after read: Int) {
+        func changeCycle(after read: Int, resources updatedResources: [String: AIRACServerResponse]? = nil) {
+            var next = updatedResources ?? resources
+            next["/packages/current/Data/Customers.js"] = AIRACServerResponse(
+                data: Data("var Customers=[{DataVersion:'2602',EffectiveDate:'2602010000'}];".utf8),
+                statusCode: 200
+            )
             metadataReads = 0
-            metadataChange = (read, Data("var Customers=[{DataVersion:'2602',EffectiveDate:'2602010000'}];".utf8))
+            packageChange = (read, next)
         }
     }
 
@@ -134,13 +139,11 @@ struct AIRACServerTests {
         #expect(document.document.pageCount == 2)
     }
 
-    @Test func requestStoresOnlyConnectionAndFetchesFreshLists() async throws {
+    @Test func requestStoresCatalogAndReusesItAcrossListLoads() async throws {
         let fixture = try Fixture(); defer { fixture.remove() }
         let package = try fixture.package()
         let (server, client) = try server(package)
         try await fixture.store.configureServer(configuration(.request), modelContext: fixture.context, client: client)
-        #expect(try fixture.context.fetch(FetchDescriptor<LocalChart>()).isEmpty)
-        #expect(try fixture.context.fetch(FetchDescriptor<Airport>()).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: fixture.cacheRoot.appendingPathComponent("PDFCache").path))
         let reopened = ModelContext(fixture.container)
         let current = try #require(try AIRACPackageStore.currentVersion(modelContext: reopened))
@@ -151,24 +154,89 @@ struct AIRACServerTests {
         await server.resetRequests()
         let airports = try await AIRACPackageStore.loadAirports(modelContext: reopened, client: client)
         #expect(airports.first?.nameCn == "Original")
-        let requests = await server.requests
-        #expect(requests.contains("/packages/current/Data/JsonPath/AD.JSON"))
-        #expect(!requests.contains { $0.contains("GEN.JSON") || $0.hasSuffix(".pdf") })
-        var modified = try String(contentsOf: package.appendingPathComponent("Data/JsonPath/AD.JSON"), encoding: .utf8)
-        modified = modified.replacingOccurrences(of: "Original", with: "Updated")
-        await server.set("Data/JsonPath/AD.JSON", data: Data(modified.utf8))
-        let updated = try await AIRACPackageStore.loadAirports(modelContext: reopened, client: client)
-        #expect(updated.first?.nameCn == "Updated")
-        #expect(try reopened.fetch(FetchDescriptor<Airport>()).isEmpty)
+        for type in ["chart", "ad", "aip", "enroute"] {
+            let charts = try await AIRACPackageStore.loadCharts(
+                modelContext: reopened, documentType: type, client: client)
+            #expect(charts.first?.airacVersion == "2601")
+        }
+        #expect(await server.requests.isEmpty)
         #expect(!reopened.hasChanges)
+
+        try await fixture.store.refreshOnlineCatalog(modelContext: reopened, client: client)
+        #expect(await server.requests == ["/packages/current/Data/Customers.js"])
+    }
+
+    @Test func requestFillsCatalogForAnExistingConfiguration() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let (server, client) = try server(fixture.package())
+        let configuration = try configuration(.request)
+        let parsed = try await client.catalog(from: configuration)
+        let legacy = AIRACVersion(version: parsed.version, effectiveDate: parsed.effectiveDate,
+            isCurrent: true, source: AIRACServerMode.request.source)
+        legacy.serverURL = configuration.rootURL.absoluteString
+        fixture.context.insert(legacy)
+        try fixture.context.save()
+        await server.resetRequests()
+
+        let airports = try await AIRACPackageStore.loadAirports(modelContext: fixture.context, client: client, store: fixture.store)
+        #expect(airports.first?.nameCn == "Original")
+        let requests = await server.requests
+        #expect(requests.contains("/packages/current/Data/JsonPath/GEN.JSON"))
+        #expect(requests.contains("/packages/current/Data/JsonPath/ENR.JSON"))
+        #expect(!requests.contains { $0.hasSuffix(".pdf") })
+        await server.resetRequests()
+        let charts = try await AIRACPackageStore.loadCharts(
+            modelContext: ModelContext(fixture.container), documentType: "enroute", client: client)
+        #expect(charts.first?.airacVersion == "2601")
+        #expect(await server.requests.isEmpty)
+    }
+
+    @Test func requestReusesAirportChartListsFromTheActiveCycle() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let initial = try fixture.package()
+        let updated = try fixture.package(version: "2602", date: "2602010000")
+        for (package, chartID) in [(initial, "pudong_old"), (updated, "pudong_new")] {
+            let index = package.appendingPathComponent("Data/JsonPath/AD.JSON")
+            var nodes = try JSONDecoder().decode([[String: String]].self, from: Data(contentsOf: index))
+            var airport = fixture.node("pudong", "0", "ZSPD-Pudong", "")
+            airport["airporticao"] = "ZSPD"
+            nodes += [
+                airport,
+                fixture.node("pudong_charts", "pudong", "Charts related to an aerodrome", ""),
+                fixture.node(chartID, "pudong_charts", "SID Pudong", "/Data/PDFs/chart_0.pdf")
+            ]
+            try fixture.writeJSON(nodes, to: "AD.JSON", in: package)
+        }
+        let (server, client) = try server(initial)
+        let (newServer, _) = try self.server(updated)
+        try await fixture.store.configureServer(configuration(.request), modelContext: fixture.context, client: client)
+        await server.resetRequests()
+
+        let reopened = ModelContext(fixture.container)
+        let beijing = try await AIRACPackageStore.loadCharts(
+            modelContext: reopened, documentType: "chart", icao: "ZBAA", client: client)
+        let pudong = try await AIRACPackageStore.loadCharts(
+            modelContext: reopened, documentType: "chart", icao: "ZSPD", client: client)
+        #expect(beijing.map(\.documentID) == ["chart_one"])
+        #expect(pudong.map(\.documentID) == ["pudong_old"])
+        #expect(await server.requests.isEmpty)
+
+        await server.changeCycle(after: 1, resources: newServer.resources)
+        try await fixture.store.refreshOnlineCatalog(modelContext: fixture.context, client: client)
+        let offline = AIRACServerClient { _ in throw URLError(.notConnectedToInternet) }
+        let refreshed = try await AIRACPackageStore.loadCharts(
+            modelContext: ModelContext(fixture.container), documentType: "chart", icao: "ZSPD", client: offline)
+        #expect(refreshed.map(\.documentID) == ["pudong_new"])
+        #expect(refreshed.map(\.airacVersion) == ["2602"])
     }
 
     @Test func requestLoadsEveryPageTypeAndCompoundNotamPDF() async throws {
         let fixture = try Fixture(); defer { fixture.remove() }
         let package = try fixture.package(notam: true, pages: 2)
         try fixture.writeJSON([["Id": "sup_1", "Document": "/Data/PDFs/notam.pdf", "Serial": "001"]], to: "SUP.JSON", in: package)
-        let (_, client) = try server(package)
+        let (server, client) = try server(package)
         try await fixture.store.configureServer(configuration(.request), modelContext: fixture.context, client: client)
+        await server.resetRequests()
         for type in ["chart", "ad", "aip", "enroute", "sup", "notam"] {
             let charts = try await AIRACPackageStore.loadCharts(modelContext: fixture.context, documentType: type, client: client)
             let chart = try #require(charts.first)
@@ -177,7 +245,8 @@ struct AIRACServerTests {
             #expect(resolved.document.pageCount == 2)
             #expect(resolved.chart.readerChartID == chart.readerChartID)
         }
-        #expect(try fixture.context.fetch(FetchDescriptor<LocalChart>()).isEmpty)
+        let requests = await server.requests
+        #expect(!requests.contains { $0.contains("/JsonPath/") })
         #expect(!FileManager.default.fileExists(atPath: fixture.cacheRoot.appendingPathComponent("PDFCache").path))
     }
 
@@ -244,19 +313,43 @@ struct AIRACServerTests {
         }
     }
 
-    @Test func changedCycleAndUnreachableServerNeverFallBackToOldMetadata() async throws {
+    @Test func requestAutomaticallyActivatesNewCycleAndOpensChartsFromBothLists() async throws {
         let fixture = try Fixture(); defer { fixture.remove() }
         let (server, client) = try server(fixture.package())
-        try await fixture.store.configureServer(configuration(.request), modelContext: fixture.context, client: client)
-        await server.set("Data/Customers.js", data: Data("var Customers=[{DataVersion:'2602',EffectiveDate:'2602010000'}];".utf8))
-        await #expect(throws: (any Error).self) {
-            try await AIRACPackageStore.loadCharts(modelContext: fixture.context, documentType: "chart", client: client)
+        let configuration = try configuration(.request)
+        try await fixture.store.configureServer(configuration, modelContext: fixture.context, client: client)
+        let pin = PinnedChart(chartID: "chart_chart_one", displayName: "Old", icao: "ZBAA", type: "SID",
+            documentType: "chart", airacVersion: "2601")
+        fixture.context.insert(pin)
+        try fixture.context.save()
+
+        let (updated, _) = try self.server(fixture.package(airportName: "Updated", chartName: "SID updated", pages: 2))
+        await server.changeCycle(after: 1, resources: updated.resources)
+        try await fixture.store.refreshOnlineCatalog(modelContext: fixture.context, client: client)
+        let airports = try await AIRACPackageStore.loadAirports(modelContext: fixture.context, client: client)
+        #expect(airports.first?.nameCn == "Updated")
+        #expect(pin.airacVersion == "2602")
+        #expect(pin.displayName == "SID updated 0")
+
+        let reopened = ModelContext(fixture.container)
+        let current = try #require(try AIRACPackageStore.currentVersion(modelContext: reopened))
+        #expect(current.version == "2602")
+        #expect(current.serverURL == configuration.rootURL.absoluteString)
+        let charts = try await AIRACPackageStore.loadCharts(modelContext: reopened, documentType: "chart", client: client)
+        let chart = try #require(charts.first)
+        #expect(chart.airacVersion == "2602")
+        for version in ["2601", chart.airacVersion] {
+            let loaded = try await AIRACPackageStore.loadDocument(
+                chartID: chart.readerChartID, documentType: "chart", version: version,
+                modelContext: reopened, client: client, files: fixture.files)
+            #expect(loaded.chart.nameCn == "SID updated 0")
+            #expect(loaded.version.version == "2602")
+            #expect(loaded.document.pageCount == 2)
         }
         let offline = AIRACServerClient { _ in throw URLError(.notConnectedToInternet) }
-        await #expect(throws: URLError.self) {
-            try await AIRACPackageStore.loadAirports(modelContext: fixture.context, client: offline)
-        }
-        #expect(try AIRACPackageStore.currentVersion(modelContext: fixture.context)?.version == "2601")
+        let offlineAirports = try await AIRACPackageStore.loadAirports(modelContext: reopened, client: offline)
+        #expect(offlineAirports.first?.nameCn == "Updated")
+        #expect(try AIRACPackageStore.currentVersion(modelContext: reopened)?.version == "2602")
     }
 
     @Test func requestMissingPDFReportsFailureWithoutCachingOrChangingSource() async throws {
@@ -272,6 +365,43 @@ struct AIRACServerTests {
         }
         #expect(try AIRACPackageStore.currentVersion(modelContext: fixture.context)?.source == "serverRequest")
         #expect(!FileManager.default.fileExists(atPath: fixture.cacheRoot.appendingPathComponent("PDFCache").path))
+    }
+
+    @Test func requestActivatesAnAlreadyStoredCycle() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let (updated, updatedClient) = try server(fixture.package(version: "2602", date: "2602010000"))
+        let (server, client) = try server(fixture.package())
+        let configuration = try configuration(.request)
+        try await fixture.store.configureServer(configuration, modelContext: fixture.context, client: updatedClient)
+        try await fixture.store.configureServer(configuration, modelContext: fixture.context, client: client)
+
+        await server.changeCycle(after: 1, resources: updated.resources)
+        try await fixture.store.refreshOnlineCatalog(modelContext: fixture.context, client: client)
+        let charts = try await AIRACPackageStore.loadCharts(
+            modelContext: fixture.context, documentType: "chart", client: client)
+        #expect(charts.first?.airacVersion == "2602")
+        let versions = try fixture.context.fetch(FetchDescriptor<AIRACVersion>())
+        #expect(versions.count == 2)
+        #expect(versions.filter(\.isCurrent).map(\.version) == ["2602"])
+    }
+
+    @Test func requestKeepsActiveCatalogWhenUpdatedIndexCannotBeParsed() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let (server, client) = try server(fixture.package())
+        try await fixture.store.configureServer(configuration(.request), modelContext: fixture.context, client: client)
+        await server.set("Data/JsonPath/AD.JSON", data: Data("invalid JSON".utf8))
+        await server.changeCycle(after: 1)
+
+        await #expect(throws: (any Error).self) {
+            try await fixture.store.refreshOnlineCatalog(modelContext: fixture.context, client: client)
+        }
+        let reopened = ModelContext(fixture.container)
+        let current = try #require(try AIRACPackageStore.currentVersion(modelContext: reopened))
+        #expect(current.version == "2601")
+        await server.resetRequests()
+        let airports = try await AIRACPackageStore.loadAirports(modelContext: reopened, client: client)
+        #expect(airports.first?.nameCn == "Original")
+        #expect(await server.requests.isEmpty)
     }
 
     @Test func serverChangesDuringCatalogOrCopyNeverActivateMixedCycle() async throws {
@@ -311,41 +441,48 @@ struct AIRACServerTests {
         #expect(directories.count == 1)
     }
 
-    @Test func requestDoesNotShowPDFIfCycleChangesDuringDownload() async throws {
+    @Test(arguments: [1, 2])
+    func requestRetriesWithNewPDFIfCycleChangesDuringRead(_ read: Int) async throws {
         let fixture = try Fixture(); defer { fixture.remove() }
         let (server, client) = try server(fixture.package())
         try await fixture.store.configureServer(configuration(.request), modelContext: fixture.context, client: client)
-        await server.changeCycle(after: 3)
-        do {
-            _ = try await AIRACPackageStore.loadDocument(chartID: "chart_chart_one", documentType: "chart",
-                version: "2601", modelContext: fixture.context, client: client, files: fixture.files)
-            Issue.record("Displayed PDF under stale cycle")
-        } catch { #expect(error.localizedDescription.contains("周期已变更")) }
+        let (updated, _) = try self.server(fixture.package(chartIDs: ["new_chart", "chart_one"], pages: 2))
+        await server.changeCycle(after: read, resources: updated.resources)
+        let loaded = try await AIRACPackageStore.loadDocument(
+            chartID: "chart_chart_one", documentType: "chart", version: "2601",
+            modelContext: fixture.context, client: client, files: fixture.files, store: fixture.store)
+        #expect(loaded.chart.pdfPath == "/Data/PDFs/chart_1.pdf")
+        #expect(loaded.chart.airacVersion == "2602")
+        #expect(loaded.version.version == "2602")
+        #expect(loaded.document.pageCount == 2)
     }
 
     @Test func requestEmptyOptionalCategoryIsValid() async throws {
         let fixture = try Fixture(); defer { fixture.remove() }
-        let (_, client) = try server(fixture.package())
+        let (server, client) = try server(fixture.package())
         try await fixture.store.configureServer(configuration(.request), modelContext: fixture.context, client: client)
+        await server.resetRequests()
         for type in ["sup", "notam"] {
             #expect(try await AIRACPackageStore.loadCharts(modelContext: fixture.context, documentType: type, client: client).isEmpty)
         }
+        #expect(await server.requests.isEmpty)
     }
 
     @Test func inFlightRequestCannotPublishAfterSourceChanges() async throws {
         let fixture = try Fixture(); defer { fixture.remove() }
         let (server, client) = try server(fixture.package())
         try await fixture.store.configureServer(configuration(.request), modelContext: fixture.context, client: client)
+        await server.changeCycle(after: 1)
         await server.block("Data/JsonPath/AD.JSON")
         let pending = Task { @MainActor in
-            try await AIRACPackageStore.loadAirports(modelContext: fixture.context, client: client)
+            try await fixture.store.refreshOnlineCatalog(modelContext: fixture.context, client: client)
         }
         await server.waitUntilBlocked()
         try await fixture.install(version: "2601", date: "2601010000")
         await server.release()
         do {
-            _ = try await pending.value
-            Issue.record("Published stale remote airports after source switch")
+            try await pending.value
+            Issue.record("Activated stale remote catalog after source switch")
         } catch { #expect(error.localizedDescription.contains("数据源已更改")) }
         try fixture.expectCurrent("2601", pages: 1)
     }

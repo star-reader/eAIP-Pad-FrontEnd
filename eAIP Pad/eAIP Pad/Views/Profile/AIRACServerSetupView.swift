@@ -107,7 +107,7 @@ struct AIRACServerSetupView: View {
                     description: mode == .copy ? "复制耗时较长，请保持应用开启。" : "正在校验目录并保存服务器配置。")
             case .complete:
                 StateMessageContent(title: "配置完成", systemImage: "checkmark.circle.fill",
-                    description: mode == .copy ? "全部资料已复制到本地，可以离线浏览。" : "浏览列表和航图时，将从服务器实时获取资料。", tint: .green)
+                    description: mode == .copy ? "全部资料已复制到本地，可以离线浏览。" : "目录已保存，可以离线浏览列表。打开 PDF 时需要联网。", tint: .green)
             }
         }
         .frame(maxWidth: .infinity)
@@ -144,7 +144,7 @@ struct AIRACServerSetupView: View {
                     description: "全部复制，支持离线（耗时较长）")
                 Divider().padding(.leading, 68)
                 modeRow(.request, image: "network",
-                    description: "按需加载列表与航图，需联网")
+                    description: "列表保存在本地，打开 PDF 时联网")
             }
             .background(Color(uiColor: .secondarySystemGroupedBackground))
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))

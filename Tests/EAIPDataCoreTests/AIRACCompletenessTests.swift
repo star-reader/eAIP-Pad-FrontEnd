@@ -69,7 +69,9 @@ struct AIRACCompletenessTests {
                 #expect(loaded.document.pageCount == 1)
             }
         }
-        if mode == .request { #expect(try fixture.context.fetch(FetchDescriptor<LocalChart>()).isEmpty) }
+        if mode == .request {
+            #expect(!FileManager.default.fileExists(atPath: fixture.cacheRoot.appendingPathComponent("PDFCache").path))
+        }
     }
 
     @Test func missingAddedPDFRejectsImportAndPreservesCurrentCycle() async throws {

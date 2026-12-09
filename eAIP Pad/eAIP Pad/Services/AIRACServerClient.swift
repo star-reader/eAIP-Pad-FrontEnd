@@ -50,7 +50,7 @@ nonisolated struct AIRACServerResponse: Sendable {
     let statusCode: Int
 }
 
-/// 在线请求禁用持久缓存；复制模式通过 AIRACFileStore 写入事务独立目录。
+/// HTTP 请求绕过 URLSession 缓存。已验证的目录由 AIRACPackageStore 保存。
 nonisolated final class AIRACServerClient: Sendable {
     typealias Transport = @Sendable (URL) async throws -> AIRACServerResponse
     static let shared = AIRACServerClient()
@@ -179,7 +179,7 @@ nonisolated final class AIRACServerClient: Sendable {
         // 阻止服务器在读取目录的过程中切换周期，避免新旧索引混用。
         let latest = try await fetch("Data/Customers.js", from: configuration)!
         guard latest == customers else {
-            throw AIRACPackageError.invalidPackage("服务器数据正在更新，请稍后重试")
+            throw AIRACPackageError.serverUpdating
         }
         return parsed
     }
