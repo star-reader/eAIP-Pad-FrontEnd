@@ -15,6 +15,7 @@ struct AirportDetailView: View {
     @State private var selectedChartType: ChartType = .all
     @State private var searchText = ""
     @State private var sortOption: AirportChartSortOption = .updatedFirst
+    @State private var showingWeather = false
 
     // 过滤后的航图列表
     private var filteredCharts: [ChartResponse] {
@@ -45,70 +46,23 @@ struct AirportDetailView: View {
     }
 
     var body: some View {
-        LoadingStateView(
-            isLoading: isLoading,
-            errorMessage: errorMessage,
-            loadingMessage: "加载航图数据...",
-            retryAction: { await loadCharts() }
-        ) {
-            VStack(spacing: 0) {
-                // 机场信息卡片
-                AirportInfoCard(airport: airport)
-                    .padding()
-
-                // 使用原生 Picker 作为分段控制器
-                Picker("航图类型", selection: $selectedChartType) {
-                    ForEach(ChartType.allCases, id: \.self) { type in
-                        Text(type.displayName).tag(type)
-                    }
-                }
-                .pickerStyle(.segmented)
+        VStack(spacing: 0) {
+            AirportInfoCard(airport: airport) { showingWeather = true }
                 .padding(.horizontal)
-                .padding(.bottom, 8)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
 
-                CompactSearchFilterBar(
-                    searchText: $searchText,
-                    selectedSort: $sortOption,
-                    searchPlaceholder: "搜索航图名称或类型",
-                    sortOptions: AirportChartSortOption.allCases,
-                    sortTitle: "排序",
-                    sortLabel: { $0.displayName }
-                )
-
-                // 航图列表
-                List {
-                    if selectedChartType == .all {
-                        // 分组显示
-                        ForEach(ChartType.allCases.filter { $0 != .all }, id: \.self) { type in
-                            if let chartsForType = groupedCharts[type], !chartsForType.isEmpty {
-                                Section(type.displayName) {
-                                    ForEach(chartsForType, id: \.id) { chart in
-                                        ChartRowView(chart: chart)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        // 单一类型显示
-                        ForEach(filteredCharts, id: \.id) { chart in
-                            ChartRowView(chart: chart)
-                        }
-                    }
-                }
-                .listStyle(.insetGrouped)
-                .refreshable { await loadCharts() }
-                .scrollContentBackground(filteredCharts.isEmpty ? .hidden : .automatic)
-                .overlay {
-                    if filteredCharts.isEmpty {
-                        SearchEmptyStateView(
-                            searchText: $searchText,
-                            title: "暂无此类航图",
-                            systemImage: "doc.richtext",
-                            description: "该机场在当前分类中没有航图，可尝试切换航图类型。"
-                        )
-                    }
-                }
+            LoadingStateView(
+                isLoading: isLoading,
+                errorMessage: errorMessage,
+                loadingMessage: "加载航图数据...",
+                retryAction: { await loadCharts() }
+            ) {
+                chartList
             }
+        }
+        .sheet(isPresented: $showingWeather) {
+            AirportWeatherSheet(icao: airport.icao)
         }
         .airacNavigationTitle("", displayMode: .inline)
         .toolbar {
@@ -131,6 +85,63 @@ struct AirportDetailView: View {
         }
         .airacPageTask(key: "\(airport.icao)|\(airacService.listRevision)") {
             await loadCharts(force: false)
+        }
+    }
+
+    private var chartList: some View {
+        VStack(spacing: 0) {
+            // 使用原生 Picker 作为分段控制器
+            Picker("航图类型", selection: $selectedChartType) {
+                ForEach(ChartType.allCases, id: \.self) { type in
+                    Text(type.displayName).tag(type)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.bottom, 8)
+
+            CompactSearchFilterBar(
+                searchText: $searchText,
+                selectedSort: $sortOption,
+                searchPlaceholder: "搜索航图名称或类型",
+                sortOptions: AirportChartSortOption.allCases,
+                sortTitle: "排序",
+                sortLabel: { $0.displayName }
+            )
+
+            // 航图列表
+            List {
+                if selectedChartType == .all {
+                    // 分组显示
+                    ForEach(ChartType.allCases.filter { $0 != .all }, id: \.self) { type in
+                        if let chartsForType = groupedCharts[type], !chartsForType.isEmpty {
+                            Section(type.displayName) {
+                                ForEach(chartsForType, id: \.id) { chart in
+                                    ChartRowView(chart: chart)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // 单一类型显示
+                    ForEach(filteredCharts, id: \.id) { chart in
+                        ChartRowView(chart: chart)
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .refreshable { await loadCharts() }
+            .scrollContentBackground(filteredCharts.isEmpty ? .hidden : .automatic)
+            .overlay {
+                if filteredCharts.isEmpty {
+                    SearchEmptyStateView(
+                        searchText: $searchText,
+                        title: "暂无此类航图",
+                        systemImage: "doc.richtext",
+                        description: "该机场在当前分类中没有航图，可尝试切换航图类型。"
+                    )
+                }
+            }
         }
     }
 
@@ -191,34 +202,65 @@ enum AirportChartSortOption: String, CaseIterable {
 // MARK: - 机场信息卡片
 struct AirportInfoCard: View {
     let airport: AirportResponse
+    let showWeather: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(airport.nameCn)
-                            .font(.headline)
-                            .foregroundColor(.primary)
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(airport.nameCn)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.primary)
 
-                        // 更新提示 - 橙色小圆点
-                        if airport.isModified == true {
-                            Circle()
-                                .fill(.orange)
-                                .frame(width: 8, height: 8)
-                        }
+                    // 更新提示 - 橙色小圆点
+                    if airport.isModified == true {
+                        Circle()
+                            .fill(.orange)
+                            .frame(width: 8, height: 8)
                     }
-
-                    Text(airport.nameEn)
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
                 }
 
-                Spacer()
+                Text(airport.nameEn)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            weatherButton
         }
-        .padding()
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var weatherButton: some View {
+        Button(action: showWeather) {
+            weatherIcon
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("天气")
+        .accessibilityHint("查看机场的 METAR 和 TAF")
+    }
+
+    @ViewBuilder
+    private var weatherIcon: some View {
+        let icon = Image(systemName: "cloud.sun")
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(.tint)
+            .frame(width: 32, height: 32)
+
+        if #available(iOS 26.0, *) {
+            icon.glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            icon.background(.tint.opacity(0.12), in: Circle())
+        }
     }
 }
 

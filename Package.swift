@@ -27,6 +27,7 @@ let package = Package(
                 "Services/AIRACFileStore.swift", "Services/AIRACPackageStore.swift",
                 "Services/AIRACArchiveExtractor.swift", "Services/AIRACServerClient.swift",
                 "Services/AIRACOnlineData.swift", "Services/AIRACPageLoader.swift",
+                "Services/AirportWeatherClient.swift",
                 "Services/PDFDocumentRotation.swift", "Services/AIRACPDFLoader.swift", "Configs/AppVersion.swift"
             ],
             swiftSettings: [.defaultIsolation(MainActor.self)]
