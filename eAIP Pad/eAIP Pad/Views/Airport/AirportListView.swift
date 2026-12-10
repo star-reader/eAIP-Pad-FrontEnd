@@ -6,13 +6,18 @@ import SwiftUI
 struct AirportListView: View {
     @Environment(\.modelContext) private var modelContext
     @ObservedObject private var airacService = AIRACService.shared
+    @ObservedObject private var offlineDownloads = AirportOfflineDownloads.shared
     @Environment(\.isAIRACPageActive) private var isPageActive
     @Environment(\.selectedAirportBinding) private var selectedAirportBinding
+    @Query private var airacVersions: [AIRACVersion]
     @State private var searchText = ""
     @StateObject private var page = AIRACPageLoader(initialValue: [AirportResponse]())
     private var airports: [AirportResponse] { page.value }
     private var isLoading: Bool { page.isLoading }
     private var errorMessage: String? { page.errorMessage }
+    private var canDownloadCharts: Bool {
+        airacVersions.first { $0.isCurrent }?.source == AIRACServerMode.request.source
+    }
 
     // 过滤后的机场列表
     private var filteredAirports: [AirportResponse] {
@@ -42,20 +47,36 @@ struct AirportListView: View {
                     }
                 List {
                     ForEach(filteredAirports, id: \.icao) { airport in
-                        if let binding = selectedAirportBinding {
-                            Button {
-                                binding.wrappedValue = airport
-                            } label: {
-                                AirportRowView(airport: airport)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
+                        Group {
+                            if let binding = selectedAirportBinding {
+                                Button {
+                                    binding.wrappedValue = airport
+                                } label: {
+                                    AirportRowView(airport: airport)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                NavigationLink {
+                                    AirportDetailView(airport: airport)
+                                } label: {
+                                    AirportRowView(airport: airport)
+                                }
                             }
-                            .buttonStyle(.plain)
-                        } else {
-                            NavigationLink {
-                                AirportDetailView(airport: airport)
-                            } label: {
-                                AirportRowView(airport: airport)
+                        }
+                        .contextMenu {
+                            if canDownloadCharts {
+                                Button {
+                                    offlineDownloads.start(
+                                        icao: airport.icao,
+                                        name: airport.nameCn,
+                                        modelContext: modelContext
+                                    )
+                                } label: {
+                                    Label("离线下载航图", systemImage: "arrow.down.circle")
+                                }
+                                .disabled(offlineDownloads.activeDownloads[airport.icao] != nil)
                             }
                         }
                     }

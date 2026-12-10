@@ -79,7 +79,7 @@ extension AIRACPackageStore {
         if selected.source == AIRACServerMode.request.source {
             return try await loadOnlineDocument(
                 chartID: chartID, documentType: documentType, selected: selected,
-                modelContext: modelContext, client: client, store: store ?? .shared)
+                modelContext: modelContext, client: client, files: files, store: store ?? .shared)
         }
         let resolved = try resolveDocument(chartID: chartID, documentType: documentType,
             version: requestedVersion, modelContext: modelContext)
@@ -98,11 +98,23 @@ extension AIRACPackageStore {
 
     private static func loadOnlineDocument(
         chartID: String, documentType: String, selected: AIRACVersion,
-        modelContext: ModelContext, client: AIRACServerClient, store: AIRACPackageStore
+        modelContext: ModelContext, client: AIRACServerClient, files: AIRACFileStore, store: AIRACPackageStore
     ) async throws -> (chart: LocalChart, version: AIRACVersion, document: PDFDocument) {
         let configuration = try serverConfiguration(selected)
         let original = RemoteSelection(selected)
-        let followsCurrent = try currentVersion(modelContext: modelContext).map { original.isSameServer(as: $0) } ?? false
+        let current = try currentVersion(modelContext: modelContext)
+        let followsCurrent = current.map { original.isSameServer(as: $0) } ?? false
+        let cachedVersion = current.flatMap { original.isSameServer(as: $0) ? $0 : nil } ?? selected
+        let cachedSelection = RemoteSelection(cachedVersion)
+        if let revision = cachedVersion.cacheRevision,
+           let chart = try? resolveDocument(chartID: chartID, documentType: documentType,
+               version: cachedVersion.version, modelContext: modelContext).chart,
+           let cached = try? await AIRACPDFLoader.load(version: cachedVersion.version, revision: revision,
+               documentType: documentType, id: chart.cacheDocumentID, legacyID: chart.documentID, files: files) {
+            try cachedSelection.validate(modelContext: modelContext)
+            return (chart, cachedVersion, cached.document)
+        }
+        try Task.checkCancellation()
         for attempt in 0...1 {
             do {
                 let version: AIRACVersion

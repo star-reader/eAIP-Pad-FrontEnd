@@ -7,12 +7,19 @@ struct AirportDetailView: View {
     let airport: AirportResponse
     @Environment(\.modelContext) private var modelContext
     @ObservedObject private var airacService = AIRACService.shared
+    @ObservedObject private var offlineDownloads = AirportOfflineDownloads.shared
     @Environment(\.isAIRACPageActive) private var isPageActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Query private var airacVersions: [AIRACVersion]
     @StateObject private var page = AIRACPageLoader(initialValue: [ChartResponse]())
     private var charts: [ChartResponse] { page.value }
     private var pageKey: String { "\(airport.icao)|\(airacService.listRevision)" }
     private var isLoading: Bool { page.isLoading || (!page.hasLoaded(key: pageKey) && errorMessage == nil) }
     private var errorMessage: String? { page.errorMessage }
+    private var canDownloadCharts: Bool {
+        airacVersions.first { $0.isCurrent }?.source == AIRACServerMode.request.source
+    }
+    private var downloadProgress: AirportDownloadProgress? { offlineDownloads.activeDownloads[airport.icao] }
     @State private var selectedChartType: ChartType = .all
     @State private var searchText = ""
     @State private var sortOption: AirportChartSortOption = .updatedFirst
@@ -69,17 +76,16 @@ struct AirportDetailView: View {
         .toolbar {
             if isPageActive {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 16) {
-                        PinboardToolbarButton()
-
-                        Button {
-                            Task {
-                                await loadCharts()
-                            }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .disabled(isLoading)
+                    PinboardToolbarButton()
+                }
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        chartToolbarActions
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        chartToolbarActions
                     }
                 }
             }
@@ -87,6 +93,72 @@ struct AirportDetailView: View {
         .airacPageTask(key: pageKey) {
             await loadCharts(force: false)
         }
+    }
+
+    private var chartToolbarActions: some View {
+        HStack(spacing: 0) {
+            if canDownloadCharts {
+                if let progress = downloadProgress {
+                    downloadIndicator(progress)
+                        .frame(width: 44, height: 44)
+                } else {
+                    Button {
+                        offlineDownloads.start(icao: airport.icao, name: airport.nameCn, modelContext: modelContext)
+                    } label: {
+                        chartToolbarIcon("arrow.down.to.line")
+                    }
+                    .accessibilityLabel("离线下载航图")
+                }
+            }
+
+            Button {
+                Task { await loadCharts() }
+            } label: {
+                chartToolbarIcon("arrow.clockwise")
+            }
+            .accessibilityLabel("刷新航图列表")
+            .disabled(isLoading)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.tint)
+        .background {
+            if #available(iOS 26.0, *) {
+                Color.clear
+                    .frame(height: 34)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.horizontal, 3)
+            } else {
+                Capsule()
+                    .fill(.thinMaterial)
+                    .frame(height: 34)
+                    .padding(.horizontal, 3)
+            }
+        }
+    }
+
+    private func chartToolbarIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func downloadIndicator(_ progress: AirportDownloadProgress) -> some View {
+        ZStack {
+            Circle().stroke(.tint.opacity(0.2), lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: progress.fraction)
+                .stroke(.tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: progress.fraction)
+            ProgressView()
+                .controlSize(.mini)
+                .scaleEffect(0.75)
+        }
+        .frame(width: 22, height: 22)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(progress.isVerifying ? "正在校验 AIRAC 周期" : "正在下载航图")
+        .accessibilityValue(progress.fraction.formatted(.percent))
     }
 
     private var chartList: some View {

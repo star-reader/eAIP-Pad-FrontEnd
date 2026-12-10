@@ -148,6 +148,40 @@ final class AIRACPackageStore {
         onlineCatalogChanges.send()
     }
 
+    func publishAirportDownload(
+        _ plan: AirportDownloadPlan,
+        stagedFiles: [String: URL],
+        modelContext: ModelContext
+    ) throws -> Int {
+        guard !isImporting else { throw AIRACPackageError.invalidPackage("正在更新 AIRAC 数据，请稍后重试") }
+        guard let current = try Self.currentVersion(modelContext: modelContext),
+              current.source == AIRACServerMode.request.source,
+              current.version == plan.version,
+              current.cacheRevision == plan.revision,
+              current.effectiveDate == plan.effectiveDate,
+              let address = current.serverURL,
+              try AIRACServerConfiguration(address: address, mode: .request).rootURL == plan.rootURL else {
+            throw AIRACPackageError.invalidPackage("下载期间 AIRAC 数据源已更改，请重新下载")
+        }
+
+        var available = 0
+        for chart in plan.charts {
+            if files.loadPDF(version: plan.version, revision: plan.revision, documentType: "chart", id: chart.id) != nil {
+                available += 1
+                continue
+            }
+            guard let staged = stagedFiles[chart.id] else { continue }
+            do {
+                try files.publishStagedPDF(staged, version: plan.version, revision: plan.revision,
+                    documentType: "chart", id: chart.id)
+                available += 1
+            } catch {
+                logger.warning("保存离线航图失败：\(error.localizedDescription)")
+            }
+        }
+        return available
+    }
+
     private func commit(
         _ parsed: ParsedAIRACPackage, prepared: PreparedAIRACCache, modelContext: ModelContext,
         configuration: AIRACServerConfiguration? = nil

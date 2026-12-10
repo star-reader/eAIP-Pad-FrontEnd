@@ -1,4 +1,3 @@
-import SwiftData
 import SwiftUI
 
 // MARK: - 引导流程主视图
@@ -11,19 +10,7 @@ struct OnboardingFlow: View {
 // MARK: - 主应用视图
 struct MainAppView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.modelContext) private var modelContext
-    @Query private var userSettings: [UserSettings]
     @State private var showFeatureIntro = false
-
-    private var currentSettings: UserSettings {
-        if let settings = userSettings.first {
-            return settings
-        } else {
-            let newSettings = UserSettings()
-            modelContext.insert(newSettings)
-            return newSettings
-        }
-    }
 
     var body: some View {
         contentView
@@ -35,25 +22,12 @@ struct MainAppView: View {
             }
     }
 
+    @ViewBuilder
     private var contentView: some View {
-        Group {
-            if horizontalSizeClass == .compact {
-                MainTabView()
-            } else {
-                MainSidebarView()
-            }
-        }
-        .preferredColorScheme(colorScheme)
-        .tint(.primaryBlue)
-        .animation(.easeInOut(duration: 0.3), value: currentSettings.isDarkMode)
-        .animation(.easeInOut(duration: 0.3), value: currentSettings.followSystemAppearance)
-    }
-
-    private var colorScheme: ColorScheme? {
-        if currentSettings.followSystemAppearance {
-            return nil  // 跟随系统
+        if horizontalSizeClass == .compact {
+            MainTabView()
         } else {
-            return currentSettings.isDarkMode ? .dark : .light
+            MainSidebarView()
         }
     }
 }

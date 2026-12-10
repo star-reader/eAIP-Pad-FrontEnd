@@ -17,7 +17,8 @@ let package = Package(
                 "App.swift", "ContentView.swift", "Assets.xcassets", "Configs/AppEnvironment.swift", "Configs/SharedKey.swift", "DependencyInjection", "Views",
                 "eAIP Pad.entitlements", "Common/Imports.swift", "Common/AIRACHelper.swift",
                 "Common/ColorScheme.swift", "Common/VersionIntroManager.swift", "Common/Extensions",
-                "Services/AIRACService.swift", "Services/LoggerService.swift", "Services/PDFCacheService.swift"
+                "Services/AIRACService.swift", "Services/LoggerService.swift", "Services/PDFCacheService.swift",
+                "Services/AirportOfflineDownloads.swift"
             ],
             sources: [
                 "Common/AIRACDocumentIdentity.swift", "Models/Import/EAIPPackageModels.swift",
@@ -27,7 +28,7 @@ let package = Package(
                 "Services/AIRACFileStore.swift", "Services/AIRACPackageStore.swift",
                 "Services/AIRACArchiveExtractor.swift", "Services/AIRACServerClient.swift",
                 "Services/AIRACOnlineData.swift", "Services/AIRACPageLoader.swift",
-                "Services/AirportWeatherClient.swift",
+                "Services/AirportWeatherClient.swift", "Services/AirportOfflineCache.swift",
                 "Services/PDFDocumentRotation.swift", "Services/AIRACPDFLoader.swift", "Configs/AppVersion.swift"
             ],
             swiftSettings: [.defaultIsolation(MainActor.self)]
