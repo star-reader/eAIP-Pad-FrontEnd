@@ -20,11 +20,15 @@ final class AIRACPageLoader<Value>: ObservableObject {
 
     deinit { request?.cancel() }
 
+    func hasLoaded(key: String) -> Bool {
+        loadedKey == key
+    }
+
     func load(
         key: String, force: Bool = false, errorPrefix: String = "",
         operation: @escaping @MainActor () async throws -> Value
     ) async {
-        if !force, loadedKey == key { return }
+        if !force, hasLoaded(key: key) { return }
         if !force, pendingKey == key, let request {
             await request.value
             return

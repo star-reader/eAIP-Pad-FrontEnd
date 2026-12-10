@@ -10,7 +10,8 @@ struct AirportDetailView: View {
     @Environment(\.isAIRACPageActive) private var isPageActive
     @StateObject private var page = AIRACPageLoader(initialValue: [ChartResponse]())
     private var charts: [ChartResponse] { page.value }
-    private var isLoading: Bool { page.isLoading }
+    private var pageKey: String { "\(airport.icao)|\(airacService.listRevision)" }
+    private var isLoading: Bool { page.isLoading || (!page.hasLoaded(key: pageKey) && errorMessage == nil) }
     private var errorMessage: String? { page.errorMessage }
     @State private var selectedChartType: ChartType = .all
     @State private var searchText = ""
@@ -83,7 +84,7 @@ struct AirportDetailView: View {
                 }
             }
         }
-        .airacPageTask(key: "\(airport.icao)|\(airacService.listRevision)") {
+        .airacPageTask(key: pageKey) {
             await loadCharts(force: false)
         }
     }
@@ -149,7 +150,7 @@ struct AirportDetailView: View {
         if force {
             await airacService.checkForOnlineCatalogUpdate(modelContext: modelContext, onlyIfCached: true)
         }
-        await page.load(key: "\(airport.icao)|\(airacService.listRevision)", force: force, errorPrefix: "加载航图数据失败：") { [modelContext, icao = airport.icao] in
+        await page.load(key: pageKey, force: force, errorPrefix: "加载航图数据失败：") { [modelContext, icao = airport.icao] in
             let loaded = try await AIRACPackageStore.loadCharts(modelContext: modelContext, documentType: "chart", icao: icao)
             return loaded.map { $0.toChartResponse() }
         }
