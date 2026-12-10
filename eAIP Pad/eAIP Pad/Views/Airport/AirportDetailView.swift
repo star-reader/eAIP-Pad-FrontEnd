@@ -7,14 +7,23 @@ struct AirportDetailView: View {
     let airport: AirportResponse
     @Environment(\.modelContext) private var modelContext
     @ObservedObject private var airacService = AIRACService.shared
+    @ObservedObject private var offlineDownloads = AirportOfflineDownloads.shared
     @Environment(\.isAIRACPageActive) private var isPageActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Query private var airacVersions: [AIRACVersion]
     @StateObject private var page = AIRACPageLoader(initialValue: [ChartResponse]())
     private var charts: [ChartResponse] { page.value }
-    private var isLoading: Bool { page.isLoading }
+    private var pageKey: String { "\(airport.icao)|\(airacService.listRevision)" }
+    private var isLoading: Bool { page.isLoading || (!page.hasLoaded(key: pageKey) && errorMessage == nil) }
     private var errorMessage: String? { page.errorMessage }
+    private var canDownloadCharts: Bool {
+        airacVersions.first { $0.isCurrent }?.source == AIRACServerMode.request.source
+    }
+    private var downloadProgress: AirportDownloadProgress? { offlineDownloads.activeDownloads[airport.icao] }
     @State private var selectedChartType: ChartType = .all
     @State private var searchText = ""
     @State private var sortOption: AirportChartSortOption = .updatedFirst
+    @State private var showingWeather = false
 
     // 过滤后的航图列表
     private var filteredCharts: [ChartResponse] {
@@ -45,92 +54,167 @@ struct AirportDetailView: View {
     }
 
     var body: some View {
-        LoadingStateView(
-            isLoading: isLoading,
-            errorMessage: errorMessage,
-            loadingMessage: "加载航图数据...",
-            retryAction: { await loadCharts() }
-        ) {
-            VStack(spacing: 0) {
-                // 机场信息卡片
-                AirportInfoCard(airport: airport)
-                    .padding()
-
-                // 使用原生 Picker 作为分段控制器
-                Picker("航图类型", selection: $selectedChartType) {
-                    ForEach(ChartType.allCases, id: \.self) { type in
-                        Text(type.displayName).tag(type)
-                    }
-                }
-                .pickerStyle(.segmented)
+        VStack(spacing: 0) {
+            AirportInfoCard(airport: airport) { showingWeather = true }
                 .padding(.horizontal)
-                .padding(.bottom, 8)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
 
-                CompactSearchFilterBar(
-                    searchText: $searchText,
-                    selectedSort: $sortOption,
-                    searchPlaceholder: "搜索航图名称或类型",
-                    sortOptions: AirportChartSortOption.allCases,
-                    sortTitle: "排序",
-                    sortLabel: { $0.displayName }
-                )
-
-                // 航图列表
-                List {
-                    if selectedChartType == .all {
-                        // 分组显示
-                        ForEach(ChartType.allCases.filter { $0 != .all }, id: \.self) { type in
-                            if let chartsForType = groupedCharts[type], !chartsForType.isEmpty {
-                                Section(type.displayName) {
-                                    ForEach(chartsForType, id: \.id) { chart in
-                                        ChartRowView(chart: chart)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        // 单一类型显示
-                        ForEach(filteredCharts, id: \.id) { chart in
-                            ChartRowView(chart: chart)
-                        }
-                    }
-                }
-                .listStyle(.insetGrouped)
-                .refreshable { await loadCharts() }
-                .scrollContentBackground(filteredCharts.isEmpty ? .hidden : .automatic)
-                .overlay {
-                    if filteredCharts.isEmpty {
-                        SearchEmptyStateView(
-                            searchText: $searchText,
-                            title: "暂无此类航图",
-                            systemImage: "doc.richtext",
-                            description: "该机场在当前分类中没有航图，可尝试切换航图类型。"
-                        )
-                    }
-                }
+            LoadingStateView(
+                isLoading: isLoading,
+                errorMessage: errorMessage,
+                loadingMessage: "加载航图数据...",
+                retryAction: { await loadCharts() }
+            ) {
+                chartList
             }
+        }
+        .sheet(isPresented: $showingWeather) {
+            AirportWeatherSheet(icao: airport.icao)
         }
         .airacNavigationTitle("", displayMode: .inline)
         .toolbar {
             if isPageActive {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 16) {
-                        PinboardToolbarButton()
-
-                        Button {
-                            Task {
-                                await loadCharts()
-                            }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .disabled(isLoading)
+                    PinboardToolbarButton()
+                }
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        chartToolbarActions
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        chartToolbarActions
                     }
                 }
             }
         }
-        .airacPageTask(key: "\(airport.icao)|\(airacService.listRevision)") {
+        .airacPageTask(key: pageKey) {
             await loadCharts(force: false)
+        }
+    }
+
+    private var chartToolbarActions: some View {
+        HStack(spacing: 0) {
+            if canDownloadCharts {
+                if let progress = downloadProgress {
+                    downloadIndicator(progress)
+                        .frame(width: 44, height: 44)
+                } else {
+                    Button {
+                        offlineDownloads.start(icao: airport.icao, name: airport.nameCn, modelContext: modelContext)
+                    } label: {
+                        chartToolbarIcon("arrow.down.to.line")
+                    }
+                    .accessibilityLabel("离线下载航图")
+                }
+            }
+
+            Button {
+                Task { await loadCharts() }
+            } label: {
+                chartToolbarIcon("arrow.clockwise")
+            }
+            .accessibilityLabel("刷新航图列表")
+            .disabled(isLoading)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.tint)
+        .background {
+            if #available(iOS 26.0, *) {
+                Color.clear
+                    .frame(height: 34)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.horizontal, 3)
+            } else {
+                Capsule()
+                    .fill(.thinMaterial)
+                    .frame(height: 34)
+                    .padding(.horizontal, 3)
+            }
+        }
+    }
+
+    private func chartToolbarIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func downloadIndicator(_ progress: AirportDownloadProgress) -> some View {
+        ZStack {
+            Circle().stroke(.tint.opacity(0.2), lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: progress.fraction)
+                .stroke(.tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: progress.fraction)
+            ProgressView()
+                .controlSize(.mini)
+                .scaleEffect(0.75)
+        }
+        .frame(width: 22, height: 22)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(progress.isVerifying ? "正在校验 AIRAC 周期" : "正在下载航图")
+        .accessibilityValue(progress.fraction.formatted(.percent))
+    }
+
+    private var chartList: some View {
+        VStack(spacing: 0) {
+            // 使用原生 Picker 作为分段控制器
+            Picker("航图类型", selection: $selectedChartType) {
+                ForEach(ChartType.allCases, id: \.self) { type in
+                    Text(type.displayName).tag(type)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.bottom, 8)
+
+            CompactSearchFilterBar(
+                searchText: $searchText,
+                selectedSort: $sortOption,
+                searchPlaceholder: "搜索航图名称或类型",
+                sortOptions: AirportChartSortOption.allCases,
+                sortTitle: "排序",
+                sortLabel: { $0.displayName }
+            )
+
+            // 航图列表
+            List {
+                if selectedChartType == .all {
+                    // 分组显示
+                    ForEach(ChartType.allCases.filter { $0 != .all }, id: \.self) { type in
+                        if let chartsForType = groupedCharts[type], !chartsForType.isEmpty {
+                            Section(type.displayName) {
+                                ForEach(chartsForType, id: \.id) { chart in
+                                    ChartRowView(chart: chart)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // 单一类型显示
+                    ForEach(filteredCharts, id: \.id) { chart in
+                        ChartRowView(chart: chart)
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .refreshable { await loadCharts() }
+            .scrollContentBackground(filteredCharts.isEmpty ? .hidden : .automatic)
+            .overlay {
+                if filteredCharts.isEmpty {
+                    SearchEmptyStateView(
+                        searchText: $searchText,
+                        title: "暂无此类航图",
+                        systemImage: "doc.richtext",
+                        description: "该机场在当前分类中没有航图，可尝试切换航图类型。"
+                    )
+                }
+            }
         }
     }
 
@@ -138,7 +222,7 @@ struct AirportDetailView: View {
         if force {
             await airacService.checkForOnlineCatalogUpdate(modelContext: modelContext, onlyIfCached: true)
         }
-        await page.load(key: "\(airport.icao)|\(airacService.listRevision)", force: force, errorPrefix: "加载航图数据失败：") { [modelContext, icao = airport.icao] in
+        await page.load(key: pageKey, force: force, errorPrefix: "加载航图数据失败：") { [modelContext, icao = airport.icao] in
             let loaded = try await AIRACPackageStore.loadCharts(modelContext: modelContext, documentType: "chart", icao: icao)
             return loaded.map { $0.toChartResponse() }
         }
@@ -191,34 +275,65 @@ enum AirportChartSortOption: String, CaseIterable {
 // MARK: - 机场信息卡片
 struct AirportInfoCard: View {
     let airport: AirportResponse
+    let showWeather: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(airport.nameCn)
-                            .font(.headline)
-                            .foregroundColor(.primary)
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(airport.nameCn)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.primary)
 
-                        // 更新提示 - 橙色小圆点
-                        if airport.isModified == true {
-                            Circle()
-                                .fill(.orange)
-                                .frame(width: 8, height: 8)
-                        }
+                    // 更新提示 - 橙色小圆点
+                    if airport.isModified == true {
+                        Circle()
+                            .fill(.orange)
+                            .frame(width: 8, height: 8)
                     }
-
-                    Text(airport.nameEn)
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
                 }
 
-                Spacer()
+                Text(airport.nameEn)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            weatherButton
         }
-        .padding()
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var weatherButton: some View {
+        Button(action: showWeather) {
+            weatherIcon
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("天气")
+        .accessibilityHint("查看机场的 METAR 和 TAF")
+    }
+
+    @ViewBuilder
+    private var weatherIcon: some View {
+        let icon = Image(systemName: "cloud.sun")
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(.tint)
+            .frame(width: 32, height: 32)
+
+        if #available(iOS 26.0, *) {
+            icon.glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            icon.background(.tint.opacity(0.12), in: Circle())
+        }
     }
 }
 

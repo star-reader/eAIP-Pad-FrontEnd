@@ -115,11 +115,13 @@ The app reads files such as `Data/Customers.js` and `Data/JsonPath/AD.JSON` dire
 | Mode | Stored on the device | Offline browsing |
 | --- | --- | --- |
 | **Copy** | Server configuration, cycle metadata, catalog, and validated PDFs | Available after initialization completes |
-| **Request** | Server configuration, cycle metadata, and catalog | Lists are available offline. Opening a PDF requires a connection. |
+| **Request** | Server configuration, cycle metadata, catalog, and airport charts selected for offline download | Lists and downloaded airport charts are available offline. Other PDFs load on demand. |
 
 Copy mode downloads up to four PDFs concurrently. Transient network failures and selected HTTP errors retry up to two times with backoff. Request mode saves the parsed catalog when the source is configured and fetches PDFs on demand. Existing Request sources download the catalog on their first online check.
 
-A missing optional index may return HTTP 404. Other unsuccessful responses or malformed indexes fail validation. In Request mode, the app checks `Customers.js` when it becomes active, when you pull to refresh a list, or when you open a PDF. If the cycle or effective date changes, the app downloads and validates the complete catalog before replacing the active one. A failed check leaves the saved lists available.
+In Request mode, long-press or right-click an airport and choose **Download Charts for Offline Use**, or use the download button next to Refresh on the airport chart page. Downloads continue in the background. A notification reports how many charts are available offline when the batch finishes. Downloads are tied to their AIRAC cycle. Download the airport again after switching cycles to save the new charts.
+
+A missing optional index may return HTTP 404. Other unsuccessful responses or malformed indexes fail validation. In Request mode, the app checks `Customers.js` when it becomes active, when you pull to refresh a list, or when you open a PDF that has not been downloaded. If the cycle or effective date changes, the app downloads and validates the complete catalog before replacing the active one. A failed check leaves the saved lists available.
 
 ### Data management
 
@@ -208,7 +210,7 @@ For bug reports, include the app version/build, device and OS version, AIRAC cyc
 - Check that `Data/Customers.js`, the required indexes, and referenced PDFs are directly accessible. Sign-in pages and HTML error responses are not package files.
 - Check filename casing on the server, especially `Data/JsonPath/*.JSON`.
 - Reconfigure the source if its cycle or effective date changes.
-- If offline, **Request** mode can show its saved lists. Use a locally imported package or a completed **Copy** source to open PDFs offline.
+- If offline, **Request** mode can show its saved lists and open downloaded airport charts. A locally imported package or a completed **Copy** source makes the entire package available offline.
 
 ### A chart or document is missing
 

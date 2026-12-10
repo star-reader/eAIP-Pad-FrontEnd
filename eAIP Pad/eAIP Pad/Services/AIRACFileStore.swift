@@ -1,5 +1,6 @@
 import Foundation
 import PDFKit
+import Darwin
 
 nonisolated struct PreparedAIRACCache: Sendable {
     let version: String
@@ -59,6 +60,23 @@ nonisolated final class AIRACFileStore: Sendable {
         do {
             try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try writePDF(data, destination)
+        } catch {
+            throw AIRACPackageError.fileOperation(destination.lastPathComponent, error.localizedDescription)
+        }
+    }
+
+    /// 调用方先校验临时文件，再将其原子地发布到当前周期目录。
+    func publishStagedPDF(_ source: URL, version: String, revision: String, documentType: String, id: String) throws {
+        let destination = cacheURL(version: version, revision: revision, documentType: documentType, id: id)
+        do {
+            try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let result: Int32 = source.withUnsafeFileSystemRepresentation { sourcePath in
+                destination.withUnsafeFileSystemRepresentation { destinationPath in
+                    guard let sourcePath, let destinationPath else { return -1 }
+                    return Darwin.rename(sourcePath, destinationPath)
+                }
+            }
+            guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         } catch {
             throw AIRACPackageError.fileOperation(destination.lastPathComponent, error.localizedDescription)
         }

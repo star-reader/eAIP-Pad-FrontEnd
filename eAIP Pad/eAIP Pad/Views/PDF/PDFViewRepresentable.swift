@@ -16,8 +16,9 @@ struct PDFViewRepresentable: UIViewRepresentable {
     let rotation: Int  // 旋转角度（0, 90, 180, 270）
     let onAnnotationAdded: (AnnotationData) -> Void
 
-    func makeUIView(context: Context) -> PDFView {
-        let pdfView = PDFView()
+    func makeUIView(context: Context) -> PDFViewport {
+        let viewport = PDFViewport()
+        let pdfView = viewport.pdfView
 
         // 基础配置
         pdfView.document = document
@@ -55,7 +56,7 @@ struct PDFViewRepresentable: UIViewRepresentable {
             object: pdfView
         )
 
-        return pdfView
+        return viewport
     }
 
     private func applyDarkModeFilter(to view: UIView) {
@@ -90,7 +91,9 @@ struct PDFViewRepresentable: UIViewRepresentable {
         }
     }
 
-    func updateUIView(_ pdfView: PDFView, context: Context) {
+    func updateUIView(_ viewport: PDFViewport, context: Context) {
+        let pdfView = viewport.pdfView
+
         // 更新文档
         if pdfView.document != document {
             pdfView.document = document
@@ -163,6 +166,39 @@ struct PDFViewRepresentable: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
+    }
+
+    final class PDFViewport: UIView {
+        let pdfView = PDFView()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            clipsToBounds = true
+            pdfView.isHidden = true
+            addSubview(pdfView)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) is unavailable")
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+
+            // 分栏切换时详情区域可能暂时塌缩。保留 PDF 布局，避免在过渡尺寸上重新缩放。
+            let minimumViewportDimension: CGFloat = 44
+            guard bounds.width >= minimumViewportDimension, bounds.height >= minimumViewportDimension else {
+                pdfView.isHidden = true
+                return
+            }
+
+            if pdfView.frame != bounds {
+                pdfView.frame = bounds
+                pdfView.layoutIfNeeded()
+            }
+            pdfView.isHidden = false
+        }
     }
 
     // MARK: - Coordinator

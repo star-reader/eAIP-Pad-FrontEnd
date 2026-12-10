@@ -7,6 +7,7 @@
 
 import SwiftUI
 import SwiftData
+import UIKit
 
 // 导入所有需要的模型和服务
 
@@ -17,21 +18,13 @@ struct ContentView: View {
     // 查询用户设置
     @Query private var userSettings: [UserSettings]
     
-    // 当前用户设置（单例）
-    private var currentSettings: UserSettings {
-        if let settings = userSettings.first {
-            return settings
-        } else {
-            // 创建默认设置
-            let newSettings = UserSettings()
-            modelContext.insert(newSettings)
-            return newSettings
-        }
-    }
-    
     var body: some View {
         OnboardingFlow()
-            .preferredColorScheme(colorScheme)
+            .background {
+                WindowAppearance(style: interfaceStyle)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
             .tint(.primaryBlue) // 设置全局主题色为蓝色
             .task {
                 initializeApp()
@@ -42,12 +35,9 @@ struct ContentView: View {
             }
     }
     
-    private var colorScheme: ColorScheme? {
-        if currentSettings.followSystemAppearance {
-            return nil // 跟随系统
-        } else {
-            return currentSettings.isDarkMode ? .dark : .light
-        }
+    private var interfaceStyle: UIUserInterfaceStyle {
+        guard let settings = userSettings.first, !settings.followSystemAppearance else { return .unspecified }
+        return settings.isDarkMode ? .dark : .light
     }
     
     private func initializeApp() {
@@ -61,6 +51,35 @@ struct ContentView: View {
         } catch {
             LoggerService.shared.warning(module: "ContentView", message: "保存用户偏好失败：\(error.localizedDescription)")
         }
+    }
+}
+
+private struct WindowAppearance: UIViewRepresentable {
+    let style: UIUserInterfaceStyle
+
+    func makeUIView(context: Context) -> WindowAppearanceView {
+        WindowAppearanceView()
+    }
+
+    func updateUIView(_ view: WindowAppearanceView, context: Context) {
+        view.style = style
+    }
+}
+
+private final class WindowAppearanceView: UIView {
+    var style: UIUserInterfaceStyle = .unspecified {
+        didSet { applyStyle() }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        applyStyle()
+    }
+
+    private func applyStyle() {
+        // 同一个窗口中的主界面和已打开的弹窗共享 UIKit 外观。
+        guard let window, window.overrideUserInterfaceStyle != style else { return }
+        window.overrideUserInterfaceStyle = style
     }
 }
 

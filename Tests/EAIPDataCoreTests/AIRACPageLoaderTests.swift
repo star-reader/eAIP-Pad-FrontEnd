@@ -39,11 +39,14 @@ struct AIRACPageLoaderTests {
 
     @Test func emptyResultAlsoStaysLoaded() async {
         let page = AIRACPageLoader(initialValue: [Int]())
+        #expect(!page.hasLoaded(key: "source1"))
         var calls = 0
         for _ in 0..<3 {
             await page.load(key: "source1") { calls += 1; return [] }
         }
         #expect(calls == 1)
+        #expect(page.hasLoaded(key: "source1"))
+        #expect(!page.hasLoaded(key: "source2"))
     }
 
     @Test func explicitRefreshBypassesLoadedResult() async {
@@ -69,6 +72,7 @@ struct AIRACPageLoaderTests {
         await gate.waitUntilStarted()
         viewTask.cancel()
         #expect(page.isLoading)
+        #expect(!page.hasLoaded(key: "source1"))
         gate.release(42)
         await viewTask.value
         #expect(page.value == 42)
@@ -117,6 +121,7 @@ struct AIRACPageLoaderTests {
         await page.load(key: "source1", errorPrefix: "加载失败：") { throw URLError(.notConnectedToInternet) }
         #expect(page.errorMessage?.hasPrefix("加载失败：") == true)
         #expect(!page.isLoading)
+        #expect(!page.hasLoaded(key: "source1"))
         await page.load(key: "source1") { 42 }
         #expect(page.value == 42)
         #expect(page.errorMessage == nil)
