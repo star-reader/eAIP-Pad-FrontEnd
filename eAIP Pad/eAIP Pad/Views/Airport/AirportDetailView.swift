@@ -75,17 +75,14 @@ struct AirportDetailView: View {
         .airacNavigationTitle("", displayMode: .inline)
         .toolbar {
             if isPageActive {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    PinboardToolbarButton()
-                }
                 if #available(iOS 26.0, *) {
                     ToolbarItem(placement: .topBarTrailing) {
-                        chartToolbarActions
+                        toolbarActions
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else {
                     ToolbarItem(placement: .topBarTrailing) {
-                        chartToolbarActions
+                        toolbarActions
                     }
                 }
             }
@@ -95,52 +92,40 @@ struct AirportDetailView: View {
         }
     }
 
-    private var chartToolbarActions: some View {
-        HStack(spacing: 0) {
-            if canDownloadCharts {
-                if let progress = downloadProgress {
-                    downloadIndicator(progress)
-                        .frame(width: 44, height: 44)
-                } else {
-                    Button {
-                        offlineDownloads.start(icao: airport.icao, name: airport.nameCn, modelContext: modelContext)
-                    } label: {
-                        chartToolbarIcon("arrow.down.to.line")
+    private var toolbarActions: some View {
+        HStack(spacing: 8) {
+            PinboardToolbarButton()
+                .buttonStyle(AirportToolbarButtonStyle(hasBackground: true))
+
+            HStack(spacing: 0) {
+                if canDownloadCharts {
+                    if let progress = downloadProgress {
+                        downloadIndicator(progress)
+                            .frame(width: airportToolbarButtonSize, height: airportToolbarButtonSize)
+                    } else {
+                        Button {
+                            offlineDownloads.start(icao: airport.icao, name: airport.nameCn, modelContext: modelContext)
+                        } label: {
+                            Image(systemName: "arrow.down.to.line")
+                        }
+                        .accessibilityLabel("离线下载航图")
                     }
-                    .accessibilityLabel("离线下载航图")
                 }
-            }
 
-            Button {
-                Task { await loadCharts() }
-            } label: {
-                chartToolbarIcon("arrow.clockwise")
+                Button {
+                    Task { await loadCharts() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel("刷新航图列表")
+                .disabled(isLoading)
             }
-            .accessibilityLabel("刷新航图列表")
-            .disabled(isLoading)
+            .buttonStyle(AirportToolbarButtonStyle())
+            .foregroundStyle(.tint)
+            .background { AirportToolbarBackground() }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.tint)
-        .background {
-            if #available(iOS 26.0, *) {
-                Color.clear
-                    .frame(height: 34)
-                    .glassEffect(.regular, in: .capsule)
-                    .padding(.horizontal, 3)
-            } else {
-                Capsule()
-                    .fill(.thinMaterial)
-                    .frame(height: 34)
-                    .padding(.horizontal, 3)
-            }
-        }
-    }
-
-    private func chartToolbarIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 16, weight: .semibold))
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+        .font(.system(size: 17, weight: .semibold))
+        .imageScale(.medium)
     }
 
     private func downloadIndicator(_ progress: AirportDownloadProgress) -> some View {
@@ -225,6 +210,35 @@ struct AirportDetailView: View {
         await page.load(key: pageKey, force: force, errorPrefix: "加载航图数据失败：") { [modelContext, icao = airport.icao] in
             let loaded = try await AIRACPackageStore.loadCharts(modelContext: modelContext, documentType: "chart", icao: icao)
             return loaded.map { $0.toChartResponse() }
+        }
+    }
+}
+
+private let airportToolbarButtonSize: CGFloat = 44
+
+private struct AirportToolbarButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    var hasBackground = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: airportToolbarButtonSize, height: airportToolbarButtonSize)
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.65 : 1) : 0.4)
+            .background {
+                if hasBackground {
+                    AirportToolbarBackground()
+                }
+            }
+    }
+}
+
+private struct AirportToolbarBackground: View {
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.regular, in: .capsule)
+        } else {
+            Capsule().fill(.thinMaterial)
         }
     }
 }
